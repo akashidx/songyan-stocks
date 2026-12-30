@@ -235,11 +235,13 @@ const items=[['此前 20 日高',m.high],['5 日均价',m.short],['20 日均价'
 return '<div class="levels"><div><span>价格参照</span><span>元</span><span>距现价</span></div>'+
 items.map(([label,v])=>'<div><span>'+label+'</span><b>'+fixed(v)+'</b>'+numColor(percent(gap(v,m.px)),v-m.px)+'</div>').join('')+'</div>';
 }
-function briefing(p,m){
+function briefing(p,m,book){
 if(!m)return '<h2>日线数据不足</h2>'+note('本轮缺少可验证的日线，未推算技术指标。');
 const [title,risk]=tension(p,m);
+const group=book?.relative?.groups?.[p.code];
+const position=group?'涨跌幅在行业样本中排第 '+group[3]+' / '+group[0]+'。':'';
 return '<div class="kicker">行情解读<span>本地测算</span></div><h2>'+trend(m)+'</h2>'+
-'<p>'+priceStory(m)+(m.peer?peerClaim(m,true):'')+'</p><p class="contrary"><b>'+title+'</b>'+risk+'</p>'+keyLevels(m);
+'<p>'+priceStory(m)+(m.peer?peerClaim(m,true):'')+position+'</p><p class="contrary"><b>'+title+'</b>'+risk+'</p>'+keyLevels(m);
 }
 function attention(p){
 const r=p.review;
@@ -302,6 +304,32 @@ note('参考价取自当前快照，仅用于复核。均线会随新数据变�
 const extra=ai?details('本地模型的依据与风险',local+list((p.risks||[]).map(E))+para('后续观察',E(p.watch))):'';
 return '<div class="divide"><section>'+source+analysis+note(ai?'以上为模型观点。行业事件、消息成因及未来走势需要另行核实。':'本地分析只使用量价样本。')+'</section><section>'+conditionsHTML+(ai?crosscheck(p,book)+para('核对经营数据',financeLens(p))+tracking(p,book):'')+'</section></div>'+extra;
 }
+function volumeCheck(p,m,book){
+if(m.closed)return '';
+if(book.slot==='09:30')return note('开盘不同时刻的成交量差异较大。09:30 仅看实际成交量，暂不计算同期倍数。');
+const samples=book.relative?.pace?.[p.code];
+if(!samples)return '';
+const [n,mean]=samples;
+if(n<3||!finite(mean)||mean<=0)return note('前 5 个交易日仅有 '+n+' 天的同轮成交量可比。至少需要 3 天，暂不计算同期倍数。');
+const ratio=m.last.v/mean;
+return '<section class="para volumeCheck"><h3>同一时段的成交量</h3><p>今日累计量'+(ratio<.005?'不足':'为')+'此前 '+n+' 天同轮均量的 <b>'+(ratio<.005?'0.01':fixed(ratio))+' 倍</b>。</p>'+
+facts([['本轮累计',lots(m.last.v)],['同期均量',lots(mean)],['较均量',change(100*(ratio-1))]])+
+note('取前 5 个交易日中有有效记录的 '+n+' 天。与本次报价时刻相差最多 90 秒。仅比较成交量，无法判断资金进出。')+'</section>';
+}
+function sectorTable(p,m,book){
+const values=book.relative?.groups?.[p.code];
+if(!values)return note('缺少足够的同组样本或存档，未计算行业名次。');
+const [count,up,flat,today,base,r5,b5,r20,b20]=values;
+const down=count-1-up-flat;
+const label='本轮'+E(p.sector)+'有 '+count+' 只合格样本。除本股外，'+up+' 只上涨，'+flat+' 只持平，'+down+' 只下跌。';
+const rows=[['今日',p.pct,base,today],['近 5 日',p.ret5,b5,r5],['近 20 日',m.r20,b20,r20]];
+const numbers=rows.map(([title,v,q,rank])=>[title,change(v),change(q),'<b>'+rank+'</b> / '+count]);
+const short=p.ret5-b5,long=m.r20-b20;
+const mismatch=short>=.01&&long<=-.01?'近 5 日强于同行中位数，但 20 日仍落后。':short<=-.01&&long>=.01?'近 20 日领先同行中位数，但 5 日已落后。':'';
+return '<section class="para peerGroup"><h3>行业里的位置</h3><p>'+label+'</p>'+
+table(['涨跌幅','本股','同行中位数','组内排名'],numbers)+(mismatch?'<p>'+mismatch+'</p>':'')+
+note('名次含本股，按涨跌幅从高到低排列，保留两位小数后同值并列。中位数不含本股。样本仅限本轮通过本地行情与历史检查的股票。')+'</section>';
+}
 function priceTab(p,m,book){
 if(!m)return note('当前日线资料不足。');
 const {lines:l,peer}=m;
@@ -322,7 +350,7 @@ facts([['日波动率',plainPct(m.sigma)],['ATR 14',fixed(m.tr)+' 元'],['距日
 const a=p.similar;
 const hist=a?para('历史相似走势','截至 '+E(a.date)+'，按价格、量能、波动和区间位置匹配到 '+a.count+' 组历史样本。与本次最接近的是 '+E(a.first)+'。')+
 facts([['随后 5 日中位数',change(a.median)],['最低',change(a.low)],['最高',change(a.high)]])+note('各组随后 5 个交易日互不重叠。样本有限，区间不能用作未来涨跌预测。'):note('没有足够的可比历史样本。');
-return '<div class="divide"><section>'+quote+metrics+rel+horizon(m)+'</section><section>'+technical+hist+'</section></div>'+
+return '<div class="divide"><section>'+quote+metrics+volumeCheck(p,m,book)+sectorTable(p,m,book)+rel+horizon(m)+'</section><section>'+technical+hist+'</section></div>'+
 details('技术指标的计算口径',list(['MA 为最近 5、10、20 个交易日的收盘价算术平均。布林线上下轨取 20 日均值加减 2 倍总体标准差。','区间位置为本轮价格在含今日的 20 日最低价与最高价之间的位置。日内振幅为最高价与最低价之差除以前收。','MACD 使用 12、26 日指数均线之差作为 DIF，取其 9 日指数均线为 DEA。柱高为两者差值的 2 倍。首根以首个收盘价初始化。','RSI 与 ATR 使用 14 日 Wilder 平滑。RSI 比较涨跌强度，ATR 反映含跳空的真实波幅。日波动率取完整 20 个日涨跌幅的样本标准差。','历史仅取当前页面可用的 '+m.bars.length+' 根日线，初始值、行情时间或复权口径不同会使指标与券商软件存在差异。']));
 }
 function financeTab(p,m,book){
@@ -864,7 +892,7 @@ if(top<dock.scrollTop||top+a.offsetHeight>dock.scrollTop+dock.clientHeight)dock.
 }
 stats=measures(book,current);
 $('#quote').innerHTML=quotation(current,stats);
-$('#brief').innerHTML=briefing(current,stats);
+$('#brief').innerHTML=briefing(current,stats,book);
 $('#sources').innerHTML=E(book.source||'随本轮归档的行情')+' · '+(current.basis==='raw'?'不复权，除权除息可能造成价格断点。':'已复权，数值可能与其他口径不同。')+
 '<br>行情 '+E(current.stamp||book.date+' '+book.slot)+'（北京时间）'+(ready&&j.at?'　详评生成 '+timeString(j.at):'')+'。'+moduleNote;
 $('#gradeLink').onclick=()=>{openTab('grade');$('#tabs').scrollIntoView({block:'start'})};
