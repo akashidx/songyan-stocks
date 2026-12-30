@@ -476,20 +476,123 @@ if(idx==null)return;e.preventDefault();e.stopPropagation();mark(idx)
 };
 mark(days)
 }
+const sampleClock=['09:30','10:30','11:30','13:00','14:00','15:00'];
+function sessionSeries(book,p,m){
+const end=sampleClock.indexOf(book.slot);
+if(!m||end<0||!p.stamp?.startsWith(book.date+' ')||!finite(p.amount)||p.amount<=0||p.basis!=='raw')return null;
+const points=Array(end+1).fill(null);
+let lastClock='';
+const earlier=book.points?.[p.code]||[];
+for(const [i,t,price,v,a] of [...earlier,[end,p.stamp.slice(11,19),p.price,m.last.v,p.amount]]){
+if(!Number.isInteger(i)||i<0||i>end||!(/^\d\d:\d\d:\d\d$/.test(t))||t<=lastClock||![price,v,a].every(x=>finite(x)&&x>0))continue;
+const prior=points[i-1],value=a/v;
+const avgPrice=value>=m.last.l-.011&&value<=m.last.h+.011?value:null;
+const amount=i===0?a:prior&&a>=prior.a?a-prior.a:null;
+points[i]={price,v,a,avg:avgPrice,amount,t,change:gap(price,m.prev),i};lastClock=t
+}
+const count=points.filter(Boolean).length;
+return points[end]&&(count>1||end===0&&!book.market?.fromDaily)?{points,end,count,prev:m.prev}:null;
+}
+function sessionInfo(data){
+const {points,count}=data;
+$('#pointCount').textContent=count+' 个采样点';
+$('#pointTable>div').innerHTML=table(['轮次','报价时间','快照价','累计额 / 亿'],points.map((p,i)=>p?
+[sampleClock[i],p.t,numColor(fixed(p.price),p.change),fixed(p.a/1e8,3)]:[sampleClock[i],'—','—','—']))+
+note('均价按当时累计成交额除以累计股数估算。柱高取相邻两轮的累计成交额之差，首轮取开市以来累计额。采样间隔不同，不能据此直接比较成交速度。')+
+note('仅列本股在本机归档中可核对的行情。采到报价不表示当时已入榜。没有可核对的记录就留空。');
+}
+function sessionPlot(data,cursor,paint){
+const {ctx,width,height,segment,label,size,ink,red,green,grey,ochre,rule,back}=paint;
+const {points,end,prev}=data;
+const id=cursor<0?end:Math.max(0,Math.min(end,cursor)),point=points[id];
+const maxDiff=Math.max(.02,...points.filter(Boolean).flatMap(p=>[Math.abs(p.price-prev),finite(p.avg)?Math.abs(p.avg-prev):0]))*1.12;
+const left=2,right=width-Math.max(43,ctx.measureText(fixed(prev+maxDiff)).width+8),step=(right-left)/6;
+const x=i=>left+(i+.5)*step;
+const top=11,btm=height-26,mid=top+Math.round((btm-top)*.665),sub=mid+32;
+const y=v=>top+(1-(v-prev)/maxDiff)*(mid-top)/2;
+const maxAmt=Math.max(1,...points.filter(p=>finite(p?.amount)).map(p=>p.amount));
+const vol=v=>btm-(btm-sub)*v/maxAmt;
+const side=width-3;
+for(const k of [1,.5,0,-.5,-1]){
+const v=prev+maxDiff*k,lineY=y(v);
+segment(left,lineY,right,lineY,k===0?'#89847c':rule,1,k===0?[4,3]:[]);
+if(!point||Math.abs(lineY-y(point.price))>size+4)label(fixed(v),side,lineY,k===0?ink:grey,'right')
+}
+segment(left,sub,right,sub);segment(left,btm,right,btm);
+const units=maxAmt/1e8>=1?fixed(maxAmt/1e8,1)+'亿':Math.round(maxAmt/1e4)+'万';
+label(units,side,sub,grey,'right');label('0',side,btm,grey,'right');
+for(let i=0;i<6;i++){
+const p=points[i],sel=id===i;
+const xx=x(i);
+segment(xx,top,xx,mid,sel?grey:rule,sel?1:.65,[2,3]);segment(xx,sub,xx,btm,rule,.7,[3,3]);
+const size0=ctx.font;
+if(step<39)ctx.font='11px Arial,sans-serif';
+label(sampleClock[i],xx,height-10,sel?'white':p?grey:'#89867f','center',sel?ink:false);
+ctx.font=size0;
+if(!p)continue;
+if(finite(p.amount)&&p.amount>0){
+const w=Math.round(Math.min(step*.54,42));
+ctx.fillStyle=sel?'#5f695c':'#b8beb3';
+ctx.fillRect(xx-w/2,vol(p.amount),w,Math.max(1,btm-vol(p.amount)));
+}
+}
+for(const [key,col] of [['avg',ochre],['price',ink]]){
+for(let i=0;i<=end;i++){
+const v=points[i]?.[key];
+if(!finite(v))continue;
+const u=points[i-1]?.[key];
+if(finite(u))segment(x(i-1),y(u),x(i),y(v),col,key==='price'?1.9:1.35,[5,3]);
+ctx.beginPath();ctx.arc(x(i),y(v),key==='avg'?2.4:id===i?4.4:3.3,0,Math.PI*2);ctx.fillStyle=col;ctx.fill();
+ctx.strokeStyle=back;ctx.lineWidth=.8;ctx.stroke();
+}
+}
+let aria;
+if(point){
+const {price,t,change:d,avg,amount,a}=point;
+const c=d>0?red:d<0?green:grey;
+label(fixed(price),side,y(price),'white','right',c);
+$('#legend').innerHTML='<div class="inspect"><b>'+t+'</b><span>快照价 '+numColor(fixed(price),d)+'</span>'+change(d)+'</div>'+
+'<div class="maLegend"><span style="color:'+ochre+'">均价估算 '+fixed(avg)+'</span><span>前收 '+fixed(prev)+'</span></div>';
+$('#signals').innerHTML='<span>'+(id===0?'开市至首轮 ':'本段成交 ')+money(amount)+'</span><span>累计 '+money(a)+'</span>';
+aria=t+' 价格 '+fixed(price)+' 较前收 '+percent(d)+' 累计额 '+money(a);
+}else{
+$('#legend').innerHTML='<div class="inspect"><b>'+sampleClock[id]+'</b>此轮缺少可核对的报价</div><div class="maLegend">快照价 —　均价 —</div>';
+$('#signals').textContent='本段成交 —';aria=sampleClock[id]+' 暂无数据';
+}
+$('#signals').style.top=(mid+6)+'px';
+const cv=ctx.canvas;
+cv.setAttribute('aria-valuenow',String(id+1));cv.setAttribute('aria-valuemax',String(end+1));cv.setAttribute('aria-valuetext',aria);
+return {start:0,end,left,step};
+}
 function marketPlot(){
 const canvas=$('#plot canvas'),ctx=canvas.getContext('2d'),dialog=$('#bigChart');
 const red='#bd3730',green='#08754f',grey='#68675e',ink='#292822',back='#faf9f5';
 const ochre='#ae5a19',blue='#40688d',grape='#7c517c',rule='#e1dfd7';
-let m=null,n=60,main='ma',line='k',sub='v',cursor=-1,graph,frame,lastX;
+let m=null,intraday=null,n=60,main='ma',line='k',sub='v',cursor=-1,graph,frame,lastX;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 function press(data,current){
 for(const b of all('[data-'+data+']'))b.setAttribute('aria-pressed',String(b.dataset[data]===String(current)));
 }
 function controls(){
+if(!intraday&&line==='snap')line='k';
+const snap=line==='snap';
+$('[data-line=snap]').hidden=!intraday;
+$('#chart').classList.toggle('showSnap',snap);
+$('#panDays').hidden=snap;
+$('#pointCount').hidden=!snap;
+$('#pointTable').hidden=!snap;
+$('#chart .indicators').hidden=snap;
+canvas.setAttribute('aria-label',(snap?'日内快照。':'日线图。')+'横拖或使用左右键查看报价。');
 press('n',n);press('main',main);press('line',line);press('sub',sub);
+if(snap){
+sessionInfo(intraday);
+$('#chartHint').textContent=intraday.count===1?'仅有一个采样点，暂时无法判断日内走势。':'按轮次等距展示。虚线连接已采样的报价，空档不补。';
+return;
+}
 $('#chartHint').textContent=(m?.closed?'收盘日线':'盘中末根未收盘')+' · '+(m?.raw?'不复权':'已复权')+' · 横拖或按左右键查价';
 }
-function update(snapshot,raw){
+function update(snapshot,raw,series){
+intraday=series;
 cursor=-1;m=snapshot;
 if(m)m.raw=raw;
 $('#chartAnchor').hidden=!m;
@@ -537,6 +640,10 @@ function label(s,x,y,col=grey,align='left',bg=false){
 ctx.textAlign=align;
 if(bg){const w=ctx.measureText(s).width;ctx.fillStyle=bg;ctx.fillRect(x-(align==='right'?w:align==='center'?w/2:0)-3,y-size/2-3,w+6,size+6)}
 ctx.fillStyle=col;ctx.fillText(s,x,y);
+}
+if(line==='snap'&&intraday){
+graph=sessionPlot(intraday,cursor,{ctx,width,height,segment,label,size,ink,red,green,grey,ochre,rule,back});
+return;
 }
 const overlays=main==='ma'?[l.m5,l.m10,l.m20]:[l.upper,l.m20,l.lower];
 const values=overlays.flatMap(row=>row.slice(start).filter(finite));
@@ -761,7 +868,7 @@ $('#brief').innerHTML=briefing(current,stats);
 $('#sources').innerHTML=E(book.source||'随本轮归档的行情')+' · '+(current.basis==='raw'?'不复权，除权除息可能造成价格断点。':'已复权，数值可能与其他口径不同。')+
 '<br>行情 '+E(current.stamp||book.date+' '+book.slot)+'（北京时间）'+(ready&&j.at?'　详评生成 '+timeString(j.at):'')+'。'+moduleNote;
 $('#gradeLink').onclick=()=>{openTab('grade');$('#tabs').scrollIntoView({block:'start'})};
-watchStar();graph(stats,current.basis==='raw');openTab(section)
+watchStar();graph(stats,current.basis==='raw',sessionSeries(book,current,stats));openTab(section)
 }
 function switchStock(code){
 const reading=!!current&&$('#tabs').getBoundingClientRect().top<90;

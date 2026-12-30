@@ -81,7 +81,31 @@ const mode=document.body.dataset.mode;
 if(mode==='public')poll('./api/status.json',60000);else if(mode==='local')poll('./api/status',10000);
 document.getElementById('boot')?.remove();document.documentElement.classList.add('active');
 }
-if(document.body.classList.contains('full'))return Object.freeze({$,all,store,faves,finish});
+function showReadingCopy(){
+const page=$('#boot');if(!page)return;
+const requested=location.hash.match(/^#s\/(\d{6})(?:\/local)?$/)?.[1];
+try{
+const {book,ready}=JSON.parse($('#firstData').textContent);
+const p=requested?book.picks.find(row=>row.code===requested):book.picks[0];
+const block=document.createDocumentFragment();
+const put=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;block.append(el);return el};
+if(p){
+put('h2',p.name+'　'+p.code);
+put('p',book.date+' '+book.slot+'　'+p.price.toFixed(2)+' 元　'+(p.pct>0?'+':'')+p.pct.toFixed(2)+'%');
+put('h3',ready&&p.review?'本轮 AI 研判':'本地初选');
+put('p',p.review?.analysis||p.summary||'');
+if(p.review?.finance)put('p',p.review.finance);
+put('h3','风险与观察');
+put('p',p.review?.risk||p.risks?.[0]||'');
+put('p',p.review?.watch||p.watch||'');
+put('p','请核对行情时间、财报与公告。图表还未加载完成。').className='fine';
+}else put('p','当前榜单未收录此股票。');
+const refresh=put('button','重新加载');refresh.onclick=()=>location.reload();
+put('a','返回榜单').href=$('#back').href;
+page.replaceChildren(block)
+}catch{}
+}
+if(document.body.classList.contains('full')){setTimeout(showReadingCopy,320);return Object.freeze({$,all,store,faves,finish})}
 if(document.body.classList.contains('round')){
 if(['#day','#week'].includes(location.hash))location.replace('./'+location.hash.slice(1)+'.html');
 const rows=all('#stocks a'), label=$('#scoreLabel'), filter=$('#favorites'), search=$('#q');
