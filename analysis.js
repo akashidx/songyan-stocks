@@ -291,18 +291,27 @@ if(!rows.length)return '';
 return '<div class="para"><h3>不同持有期的历史表现</h3>'+
 table(['区间','涨跌幅','上涨天数','最大回撤'],rows)+note('各区间截至 '+E(m.rangeDate)+' 收盘。用区间起点到终点的收盘价计算，回撤含起点。'+(m.closed?'':'盘中未收盘的部分不参与这组比较。'))+'</div>';
 }
+function entryProof(p,book){
+const q=p.lowCheck,t=book.selection;
+if(!q||!t)return '';
+const board=p.code.startsWith('60')?'沪市主板':p.code.startsWith('30')?'创业板':'深市主板';
+const extra=q.low===q.prior?'最低价与此前低点持平，没有跌破。':'最低价高于此前低点 '+fixed(q.low-q.prior)+' 元。';
+return '<section class="para lowProof"><h3>入选条件核对</h3><p>'+board+'，'+E(q.ipo)+' 上市，上市年限在十年以内。</p>'+
+table(['低价对照','日期','价格 / 元'],[['近半年最低',E(q.lowDate),fixed(q.low)],['此前低点',E(q.priorDate),fixed(q.prior)]])+
+'<p>'+extra+'近半年未创上市以来新低。</p>'+note('检查 '+E(t.fromDate)+' 至 '+E(book.date)+' 的 '+t.days+' 个交易日，按不复权实际最低价比较，含本轮盘中低点。除权分红会影响价格。')+'</section>';
+}
 function reviewTab(p,m,book){
 const r=p.review,ai=!!r;
 const [test,fail,volume]=m?conditions(m):[E(p.watch),'核实日线后再评估。',''];
 const local=para('入选依据',E(p.summary)+' '+E(p.comparison))+list((p.reasons||[]).map(E));
-const source=ai?'<div class="kicker">'+E(book.judge.label||'DeepSeek')+'<span>模型判断 · 未来 1 至 5 个交易日</span></div>':'<div class="kicker">本地量价模型<span>本轮无完整 AI 详评</span></div>';
+const source=ai?'<div class="kicker">'+E(book.judge.label||'DeepSeek')+'<span>模型判断 · 未来 1 至 5 个交易日</span></div>':'<div class="kicker">本地量价模型<span>'+(book.selection?.transition?'收盘后按新条件重筛':'本轮无完整 AI 详评')+'</span></div>';
 let analysis=ai?para('入选逻辑',E(r.analysis))+para('经营与事件',E(r.finance))+para('主要风险',E(r.risk),'risk')+para('观察重点',E(r.watch))+attention(p):local+para('主要风险',(p.risks||[]).map(E).join(' '),'risk');
 if(p.alertReason)analysis='<div class="alertIn"><b>异动补选</b> '+E(p.alertReason)+'</div>'+analysis;
 const conditionsHTML='<div class="kicker">验证条件<span>基于本轮行情测算</span></div>'+
 para('价格确认',test)+para('哪些变化会削弱判断',fail,'risk')+(volume?para('量能复核',volume):'')+
 note('参考价取自当前快照，仅用于复核。均线会随新数据变化。');
 const extra=ai?details('本地模型的依据与风险',local+list((p.risks||[]).map(E))+para('后续观察',E(p.watch))):'';
-return '<div class="divide"><section>'+source+analysis+note(ai?'以上为模型观点。行业事件、消息成因及未来走势需要另行核实。':'本地分析只使用量价样本。')+'</section><section>'+conditionsHTML+(ai?crosscheck(p,book)+para('核对经营数据',financeLens(p))+tracking(p,book):'')+'</section></div>'+extra;
+return '<div class="divide"><section>'+source+analysis+entryProof(p,book)+note(ai?'以上为模型观点。行业事件、消息成因及未来走势需要另行核实。':'本地排名使用量价样本，财务资料仅作核对。')+'</section><section>'+conditionsHTML+(ai?crosscheck(p,book)+para('核对经营数据',financeLens(p))+tracking(p,book):(hasReport(p)?para('核对经营数据',financeLens(p)):''))+'</section></div>'+extra;
 }
 function volumeCheck(p,m,book){
 if(m.closed)return '';
@@ -371,7 +380,7 @@ const titles=news.map(t=>{
 const d=/^\d{4}-\d\d-\d\d /.test(t);
 return '<li>'+(d?'<time>'+E(t.slice(0,10))+'</time>':'')+E(d?t.slice(11):t)+'</li>';
 }).join('');
-const newsList='<div class="ann"><h3>近期公告'+(news.length?' · '+news.length+' 条':'')+'</h3>'+(news.length?'<ul>'+titles+'</ul>':'<p>'+(p.review?'本轮未匹配到相关标题。未匹配不表示没有公告。':'本轮没有随附公告资料。')+'</p>')+note('仅显示归档的近 5 个自然日公告标题样本，不含正文。披露意向、获批和落地是不同阶段，需以交易所公告原文为准。')+'</div>';
+const newsList='<div class="ann"><h3>近期公告'+(news.length?' · '+news.length+' 条':'')+'</h3>'+(news.length?'<ul>'+titles+'</ul>':'<p>'+((p.review||book.selection?.transition)?'本轮未匹配到相关标题。未匹配不表示没有公告。':'本轮没有随附公告资料。')+'</p>')+note('仅显示归档的近 5 个自然日公告标题样本，不含正文。披露意向、获批和落地是不同阶段，需以交易所公告原文为准。')+'</div>';
 return '<div class="divide"><section>'+metrics+bridge+'</section><section>'+para('报表里值得核对的变化',financeLens(p))+(p.review?para('DeepSeek 观点',E(p.review.finance))+attention(p):'')+newsList+'</section></div>';
 }
 function gradeTab(p,m,book){
@@ -386,7 +395,7 @@ const comment='总分 '+fixed(sum)+'，本轮第 '+p.rank+' 名。'+(first?'与�
 scoring=para('DeepSeek 如何打分',comment)+
 '<div class="scoreFactors">'+table(['分项','分数','权重','加权分','相对贡献'],dims.map(d=>[d.name+'<i class="factorTrack"><i style="width:'+d.score+'%"></i></i>',d.score,d.w+'%',fixed(d.score*d.w/100),numColor(add(d.delta),d.delta)]))+'</div>'+
 note('加权分为单项分数乘以权重。相对贡献为该项与同轮其余 19 只均分之差乘以权重。风险控制分越高，模型认为下行风险越低。分数相同时依次比较风险控制、价格趋势和代码。');
-}else scoring=para('当前为本地初选','没有通过完整校验的 DeepSeek 详评，本轮仅显示本地模型结果。');
+}else scoring=para('当前为本地初选',book.selection?.transition?'本轮收盘后按新条件重筛，未再调用付费模型。后续正常轮次采用 DeepSeek V4 Pro。':'没有通过完整校验的 DeepSeek 详评，本轮仅显示本地模型结果。');
 const localScore=finite(p.localScore)?p.localScore:p.score;
 const local=para('本地分位怎么看','本地分位 '+fixed(localScore)+(p.marketRank?'，在 '+commas(model.eligible)+' 只合格股票中排第 '+p.marketRank+' 名':'')+(p.localRank?'，在同批 20 只中排第 '+p.localRank+' 名。':'。')+(r?'本地模型侧重量价，AI 还评价财务、事件和风险，两项分数不可直接相减。':'分位反映本轮合格样本中的相对位置。'))+
 (p.dimensions?table(['量价因素','分位','合成权重'],['日线模型','低波动','活跃度','当日涨跌'].map((k,i)=>[k,fixed(p.dimensions[i],1),[65,15,10,10][i]+'%'])):'')+
@@ -395,8 +404,8 @@ let flow=j.plan==='C'?'当日 '+E(j.screenSlot)+' 分批初评 '+commas(j.screen
 if(j.plan==='C'&&p.alertReason)flow+='本股由异动补选进入复筛。'+E(p.alertReason);
 const stats=book.market;
 const rows=stats?.counts?Object.entries({SH:'沪市',SZ:'深市',BJ:'北交所'}).map(([k,n])=>[n,commas(stats.counts[k]),commas(stats.coverage?.[k]),commas(stats.history?.[k])]):[];
-return '<div class="divide"><section>'+scoring+tracking(p,book,true)+'</section><section>'+local+'</section></div>'+
-details('本轮如何筛选 · 样本与局限',para('从全市场到本轮名单',flow)+(rows.length?table(['市场','名册','有效行情','满 120 根日线'],rows):'')+
+return '<div class="divide"><section>'+scoring+entryProof(p,book)+tracking(p,book,true)+'</section><section>'+local+'</section></div>'+
+details('本轮如何筛选 · 样本与局限',para('从行情到本轮名单',(book.selection?'沪深主板和创业板行情 '+commas(book.selection.boards)+' 只，上市十年以内 '+commas(book.selection.age)+' 只，半年数据完整 '+commas(book.selection.complete)+' 只，未创历史新低 '+commas(book.selection.passed)+' 只。本轮合格 '+commas(model.eligible)+' 只。下表为完整行情覆盖。':'')+flow)+(rows.length?table(['市场','名册','有效行情','满 120 根日线'],rows):'')+
 para('模型与范围',E(model.name)+'，训练样本 '+commas(model.samples)+' 条。'+E(model.limitations||'')+' 此处的模型范围指本地排序阶段。')+
 (j.state==='ready'?note('本轮详评覆盖财报 '+commas(j.financial)+' 只、匹配公告标题 '+commas(j.disclosures)+' 只。详评资料截至 '+timeString(j.cutoff)+'。'):''));
 }
@@ -854,7 +863,7 @@ panel.innerHTML=roots[tab](current,stats,book);
 if(tab==='compare')wireComparison(current,stats,book);
 }
 function quotation(p,m){
-const meta=marketCode(p.code)+' '+p.code+' · '+E(p.sector||'未分类');
+const meta=(p.lowCheck?(p.code.startsWith('60')?'沪主板':p.code.startsWith('30')?'创业板':'深主板'):marketCode(p.code))+' '+p.code+' · '+E(p.sector||'未分类');
 const lastPrice=m?add(p.price-m.prev):'';
 const name='<div class="security"><h1>'+E(p.name)+'</h1><div>'+meta+'</div></div>';
 const price='<div class="spot '+tone(p.pct)+'"><b>'+fixed(p.price)+'</b><div><em>'+percent(p.pct)+'</em><small>'+lastPrice+'</small></div></div>';
